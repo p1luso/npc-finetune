@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+conversation_history/conversations.jsonl
+conversation_history/faiss_index.pkl
+outputs/
+*.gguf
+*.safetensors
+*.bin
+*.pth
+.env
+*.log
