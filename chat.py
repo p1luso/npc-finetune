@@ -15,7 +15,7 @@ from typing import List, Dict
 import torch
 
 from config import (
-    MODEL_ID, MAX_SEQ_LEN, OUTPUT_DIR, CHARACTER_NAME, CHARACTER_SYSTEM_PROMPT,
+    CHAT_MODEL_ID, MAX_SEQ_LEN, CHAT_OUTPUT_DIR, CHARACTER_NAME, CHARACTER_SYSTEM_PROMPT,
 )
 from rag import ConversationMemory
 
@@ -32,15 +32,15 @@ def load_model():
     DEVICE = get_device()
     print(f"[INFO] Dispositivo: {DEVICE}")
 
-    if not os.path.exists(os.path.join(OUTPUT_DIR, "adapter_config.json")):
-        print(f"[ERROR] No se encontraron adaptadores en {OUTPUT_DIR}")
+    if not os.path.exists(os.path.join(CHAT_OUTPUT_DIR, "adapter_config.json")):
+        print(f"[ERROR] No se encontraron adaptadores en {CHAT_OUTPUT_DIR}")
         print("[INFO] Ejecutá primero train.py para entrenar el modelo")
         sys.exit(1)
 
     try:
         from unsloth import FastLanguageModel
         model, tokenizer = FastLanguageModel.from_pretrained(
-            model_name=OUTPUT_DIR,
+            model_name=CHAT_OUTPUT_DIR,
             max_seq_length=MAX_SEQ_LEN,
             dtype=None,
             load_in_4bit=True,
@@ -48,15 +48,30 @@ def load_model():
         FastLanguageModel.for_inference(model)
     except ImportError:
         from peft import PeftModel
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-        tokenizer = AutoTokenizer.from_pretrained(OUTPUT_DIR)
-        base = AutoModelForCausalLM.from_pretrained(
-            MODEL_ID,
-            torch_dtype=torch.float16 if DEVICE == "mps" else torch.float32,
-            device_map="auto",
-        )
-        model = PeftModel.from_pretrained(base, OUTPUT_DIR)
+        tokenizer = AutoTokenizer.from_pretrained(CHAT_OUTPUT_DIR)
+
+        if DEVICE == "mps":
+            try:
+                base = AutoModelForCausalLM.from_pretrained(
+                    CHAT_MODEL_ID, torch_dtype=torch.float16, device_map="mps",
+                )
+            except Exception:
+                bnb_config = BitsAndBytesConfig(
+                    load_in_4bit=True, bnb_4bit_use_double_quant=True,
+                    bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16,
+                )
+                base = AutoModelForCausalLM.from_pretrained(
+                    CHAT_MODEL_ID, quantization_config=bnb_config, device_map="mps",
+                )
+        else:
+            base = AutoModelForCausalLM.from_pretrained(
+                CHAT_MODEL_ID,
+                torch_dtype=torch.float16 if DEVICE == "cuda" else torch.float32,
+                device_map="auto",
+            )
+        model = PeftModel.from_pretrained(base, CHAT_OUTPUT_DIR)
         model.eval()
 
     if tokenizer.pad_token is None:
@@ -80,12 +95,16 @@ def build_prompt(
 
 
 def generate_response(model, tokenizer, messages, device, max_new_tokens=256):
-    input_ids = tokenizer.apply_chat_template(
+    inputs = tokenizer.apply_chat_template(
         messages,
         tokenize=True,
         add_generation_prompt=True,
         return_tensors="pt",
-    ).to(device)
+    )
+    if hasattr(inputs, "input_ids"):
+        input_ids = inputs["input_ids"].to(device)
+    else:
+        input_ids = inputs
 
     with torch.no_grad():
         outputs = model.generate(
@@ -94,7 +113,7 @@ def generate_response(model, tokenizer, messages, device, max_new_tokens=256):
             temperature=0.7,
             top_p=0.9,
             top_k=50,
-            repeat_penalty=1.1,
+            repetition_penalty=1.1,
             do_sample=True,
             pad_token_id=tokenizer.pad_token_id,
         )

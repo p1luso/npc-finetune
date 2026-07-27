@@ -72,27 +72,30 @@ def load_model_and_tokenizer():
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name     = MODEL_ID,
             max_seq_length = MAX_SEQ_LEN,
-            dtype          = None,       # Auto: bfloat16 en MPS/CUDA moderno
+            dtype          = None,
             load_in_4bit   = True,
         )
     else:
         tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
 
         if DEVICE == "mps":
-            # bitsandbytes 4-bit sigue siendo frágil en Apple Silicon. Para
-            # validar el pipeline en Mac usamos el modelo base en FP16 + LoRA.
+            # FP16 directo — MPS está optimizado para FP16 y es mucho
+            # más rápido que 4-bit con bitsandbytes en Apple Silicon.
+            print("[INFO] Cargando en FP16 en MPS")
             model = AutoModelForCausalLM.from_pretrained(
                 MODEL_ID,
-                dtype = torch.float16,
+                torch_dtype = torch.float16,
+                device_map  = "mps",
             )
-            model.to("mps")
         elif DEVICE == "cpu":
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True, bnb_4bit_use_double_quant=True,
+                bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16,
+            )
             model = AutoModelForCausalLM.from_pretrained(
-                MODEL_ID,
-                dtype = torch.float32,
+                MODEL_ID, quantization_config=bnb_config, device_map="cpu",
             )
         else:
-            # CUDA: mantenemos QLoRA 4-bit.
             bnb_config = BitsAndBytesConfig(
                 load_in_4bit              = True,
                 bnb_4bit_use_double_quant = True,
@@ -104,9 +107,6 @@ def load_model_and_tokenizer():
                 quantization_config = bnb_config,
                 device_map          = "auto",
             )
-            # Prepara el modelo cuantizado para recibir gradientes en LoRA.
-            # Activa los hooks necesarios para que el backward pass funcione
-            # con pesos congelados en 4-bit.
             model = prepare_model_for_kbit_training(model)
 
         model.config.use_cache = False
@@ -160,13 +160,7 @@ def apply_lora(model):
         )
         model = get_peft_model(model, lora_config)
         model.enable_input_require_grads()
-        if DEVICE != "mps":
-            # Gradient Checkpointing:
-            # En un transformer normal, el backward pass necesita guardar las
-            # activaciones de CADA capa durante el forward para calcular gradientes.
-            # Checkpointing descarta esas activaciones y las RECALCULA on-demand.
-            # Trade-off: ~30% más tiempo de cómputo, ~60% menos uso de RAM.
-            model.gradient_checkpointing_enable()
+        model.gradient_checkpointing_enable()
 
     model.print_trainable_parameters()
     return model
@@ -234,7 +228,7 @@ def train(model, tokenizer, dataset):
         fp16                        = False,                  # El dtype se define al cargar el modelo.
         bf16                        = (DEVICE == "cuda"),     # Evita mixed precision no soportado en MPS.
         logging_steps               = 5,
-        gradient_checkpointing      = (DEVICE != "mps"),
+        gradient_checkpointing      = True,
         dataloader_pin_memory       = False,
         save_strategy               = "epoch",
         max_length                  = MAX_SEQ_LEN,

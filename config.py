@@ -13,8 +13,16 @@ CHARACTER_SYSTEM_PROMPT = (
     "y las tácticas de guerra como nadie."
 )
 
-# ── Modelo ──
-MODEL_ID          = os.getenv("MODEL_ID", "unsloth/Llama-3.2-1B-Instruct")
+# ── Modelo rápido (chat / self-play) ──
+CHAT_MODEL_ID     = os.getenv("CHAT_MODEL_ID", "unsloth/Llama-3.2-1B-Instruct")
+CHAT_OUTPUT_DIR   = os.getenv("CHAT_OUTPUT_DIR", "./outputs/sanctus-lora-1b")
+
+# ── Modelo pesado (training de calidad) ──
+TRAIN_MODEL_ID    = os.getenv("TRAIN_MODEL_ID", "Qwen/Qwen2.5-3B-Instruct")
+TRAIN_OUTPUT_DIR  = os.getenv("TRAIN_OUTPUT_DIR", "./outputs/sanctus-lora-qwen")
+
+MODEL_ID          = os.getenv("MODEL_ID", TRAIN_MODEL_ID)
+OUTPUT_DIR        = os.getenv("OUTPUT_DIR", TRAIN_OUTPUT_DIR)
 MAX_SEQ_LEN       = int(os.getenv("MAX_SEQ_LEN", "512"))
 
 # ── Datasets ──
@@ -22,7 +30,6 @@ DATASET_FILE      = os.getenv("DATASET_FILE", "./datasets/dataset_elaria.jsonl")
 CONVERSATIONS_DIR = os.getenv("CONVERSATIONS_DIR", "./conversation_history")
 
 # ── Outputs ──
-OUTPUT_DIR        = os.getenv("OUTPUT_DIR", "./outputs/sanctus-lora")
 MERGED_DIR        = "./outputs/sanctus-merged"
 GGUF_DIR          = "./outputs/gguf"
 GGUF_FINAL        = "sanctus-q4km.gguf"
@@ -39,6 +46,6 @@ EPOCHS            = float(os.getenv("EPOCHS", "3"))
 WARMUP_RATIO      = 0.03
 
 # ── Auto-train ──
-MIN_CONVERSATIONS_FOR_TRAIN = int(os.getenv("MIN_CONVERSATIONS", "20"))
+MIN_CONVERSATIONS_FOR_TRAIN = int(os.getenv("MIN_CONVERSATIONS", "10"))
 AUTO_TRAIN_EPOCHS           = int(os.getenv("AUTO_TRAIN_EPOCHS", "1"))
 AUTO_TRAIN_LR               = float(os.getenv("AUTO_TRAIN_LR", "1e-4"))

@@ -100,10 +100,17 @@ def train(dataset_file: str):
             )
         else:
             tokenizer = AutoTokenizer.from_pretrained(OUTPUT_DIR)
-            base = AutoModelForCausalLM.from_pretrained(
-                MODEL_ID,
-                torch_dtype=torch.float16 if DEVICE == "mps" else torch.bfloat16,
-            )
+            from transformers import BitsAndBytesConfig
+
+            if DEVICE == "mps":
+                print("[INFO] Cargando modelo base en FP16 en MPS")
+                base = AutoModelForCausalLM.from_pretrained(
+                    MODEL_ID, torch_dtype=torch.float16, device_map="mps",
+                )
+            else:
+                base = AutoModelForCausalLM.from_pretrained(
+                    MODEL_ID, torch_dtype=torch.float16, device_map="auto",
+                )
             from peft import PeftModel
             model = PeftModel.from_pretrained(base, OUTPUT_DIR)
     else:
@@ -116,21 +123,31 @@ def train(dataset_file: str):
                 load_in_4bit=True,
             )
         else:
+            from transformers import BitsAndBytesConfig
             tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-            bnb_config = None
-            if DEVICE == "cuda":
-                from transformers import BitsAndBytesConfig
+
+            if DEVICE == "mps":
+                print("[INFO] Cargando modelo en FP16 en MPS")
+                model = AutoModelForCausalLM.from_pretrained(
+                    MODEL_ID, torch_dtype=torch.float16, device_map="mps",
+                )
+            elif DEVICE == "cpu":
+                bnb_config = BitsAndBytesConfig(
+                    load_in_4bit=True, bnb_4bit_use_double_quant=True,
+                    bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16,
+                )
+                model = AutoModelForCausalLM.from_pretrained(
+                    MODEL_ID, quantization_config=bnb_config, device_map="cpu",
+                )
+            else:
                 bnb_config = BitsAndBytesConfig(
                     load_in_4bit=True, bnb_4bit_use_double_quant=True,
                     bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16,
                 )
-            model = AutoModelForCausalLM.from_pretrained(
-                MODEL_ID,
-                quantization_config=bnb_config,
-                torch_dtype=torch.float16,
-                device_map="auto",
-            )
-            model = prepare_model_for_kbit_training(model)
+                model = AutoModelForCausalLM.from_pretrained(
+                    MODEL_ID, quantization_config=bnb_config, device_map="auto",
+                )
+                model = prepare_model_for_kbit_training(model)
 
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
@@ -151,8 +168,7 @@ def train(dataset_file: str):
         )
         model = get_peft_model(model, lora_config)
         model.enable_input_require_grads()
-        if DEVICE != "mps":
-            model.gradient_checkpointing_enable()
+        model.gradient_checkpointing_enable()
 
     model.print_trainable_parameters()
 
@@ -180,7 +196,7 @@ def train(dataset_file: str):
         fp16=False,
         bf16=(DEVICE == "cuda"),
         logging_steps=1,
-        gradient_checkpointing=(DEVICE != "mps"),
+        gradient_checkpointing=True,
         dataloader_pin_memory=False,
         save_strategy="epoch",
         max_length=MAX_SEQ_LEN,
